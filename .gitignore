@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+*.log
+*.test
+*.out
+coverage/
+/bin/
+/pulse-monitor
+.DS_Store
+.idea/
+.vscode/

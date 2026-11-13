@@ -1,0 +1,69 @@
+# Pulse Monitor
+
+Go backend для мониторинга сайтов, в разработке.
+
+## Что работает
+
+- `POST /monitors`: валидация URL и интервала, сохранение в PostgreSQL.
+- `GET /health`: проверка соединения с PostgreSQL (`200` / `503`).
+- Handler → Service → Repository, request ID, логирование, recovery и graceful shutdown.
+- SQL Repository: Create, List, UpdateInterval, Delete. HTTP-маршрут пока есть только для Create.
+- Unit-тесты, тесты PostgreSQL Repository и COMMIT/ROLLBACK.
+
+Настоящие проверки сайтов, планировщик, полный HTTP CRUD, история проверок и авторизация пока не реализованы. Это локальное приложение в разработке, ещё не подготовленное к публичному развёртыванию.
+
+## Запуск
+
+Нужны Go 1.27.2 и PostgreSQL. Создайте базу и роль с доступом к ней. Из корня проекта задайте собственную строку подключения (ниже только шаблон):
+
+```sh
+export DATABASE_URL='postgres://USER:PASSWORD@localhost:5432/pulse?sslmode=disable'
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/000001_create_monitors.up.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/000002_create_check_results.up.sql
+go run .
+```
+
+Миграции применяются вручную один раз и в указанном порядке. Автоматического учёта миграций нет. Откаты `.down.sql` применяются в обратном порядке и удаляют таблицы с данными. `sslmode=disable` предназначен для локальной разработки; для удалённой БД настройте TLS.
+
+По умолчанию сервер слушает `localhost:8083`. Порт задаётся через `PORT`. Переменные читаются из окружения; `.env` автоматически не загружается.
+
+```sh
+curl http://localhost:8083/health
+curl -i http://localhost:8083/monitors \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://example.com","interval_seconds":60}'
+```
+
+Успешное создание: `201 Created`, например:
+
+```json
+{"id":1,"url":"https://example.com","interval_seconds":60}
+```
+
+URL очищается от пробелов по краям, требует схему `http`/`https` и hostname. Интервал: 10–3600 секунд. Некорректный запрос возвращает `400`, ошибка сохранения — `500`.
+
+## Тесты
+
+```sh
+go test ./...
+go test -race ./...
+go vet ./...
+```
+
+Без `DATABASE_URL` тесты PostgreSQL пропускаются. Для полного прогона укажите отдельную тестовую базу с обеими миграциями:
+
+```sh
+DATABASE_URL='postgres://USER:PASSWORD@localhost:5432/pulse_test?sslmode=disable' go test -race -v ./...
+```
+
+Тесты создают и удаляют собственные записи. Используйте отдельную тестовую базу.
+
+## Файлы
+
+- `main.go`, `config.go`, `middleware.go`: запуск, конфигурация и HTTP middleware.
+- `monitor_handler.go`, `monitor_service.go`, `monitor_dto.go`, `monitor.go`: обработчик, бизнес-правила и модели.
+- `database.go`, `postgres_monitor_repository.go`: подключение и SQL.
+- `migrations/`: схема PostgreSQL.
+- `*_test.go`: тесты. Пример транзакции находится только в `transaction_example_test.go` и не используется рабочим API.
+
+Проект выделен из `go-learning` без изменения исходных папок. Исходная копия не имела Git-истории; репозиторий начинает историю с текущего состояния приложения.

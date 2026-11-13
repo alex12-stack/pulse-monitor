@@ -1,0 +1,6 @@
+CREATE TABLE check_results(
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    monitor_id BIGINT NOT NULL REFERENCES monitors(id),
+    status_code INTEGER NOT NULL,
+    checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
