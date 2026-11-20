@@ -160,3 +160,35 @@ func (h *MonitorHTTPHandler) Check(
 	}
 }
 
+func (h *MonitorHTTPHandler) ListChecks(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "invalid monitor ID", http.StatusBadRequest)
+		return
+	}
+
+	result, err := h.service.ListChecks(r.Context(), id)
+
+	if errors.Is(err, ErrInvalidMonitor) {
+		http.Error(w, "invalid monitor ID", http.StatusBadRequest)
+		return
+	}
+
+	if errors.Is(err, ErrMonitorNotFound) {
+		http.Error(w, "monitor not found", http.StatusNotFound)
+		return
+	}
+
+	if err != nil {
+		slog.Error("check monitor", "monitor_id", id, "error", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+
+	if err := json.NewEncoder(w).Encode(result); err != nil {
+		slog.Error("write check response", "error", err)
+	}
+}

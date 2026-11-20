@@ -4,13 +4,24 @@ Go backend для мониторинга сайтов, в разработке.
 
 ## Что работает
 
-- `POST /monitors`: валидация URL и интервала, сохранение в PostgreSQL.
-- `GET /health`: проверка соединения с PostgreSQL (`200` / `503`).
+- CRUD мониторов: создание, список, изменение интервала и удаление.
+- Ручная HTTP-проверка с сохранением статуса, продолжительности и сетевой ошибки в PostgreSQL.
+- История проверок от новых к старым; каскадное удаление истории вместе с монитором.
+- HTTP checker с контекстом, таймаутами и тестами на локальном сервере.
 - Handler → Service → Repository, request ID, логирование, recovery и graceful shutdown.
-- SQL Repository: Create, List, UpdateInterval, Delete. HTTP-маршрут пока есть только для Create.
-- Unit-тесты, тесты PostgreSQL Repository и COMMIT/ROLLBACK.
+- Unit- и интеграционные тесты PostgreSQL, примеры COMMIT/ROLLBACK.
 
-Настоящие проверки сайтов, планировщик, полный HTTP CRUD, история проверок и авторизация пока не реализованы. Это локальное приложение в разработке, ещё не подготовленное к публичному развёртыванию.
+| Метод | Маршрут | Действие |
+|---|---|---|
+| POST | `/monitors` | Создать монитор |
+| GET | `/monitors` | Получить список |
+| PATCH | `/monitors/{id}` | Изменить интервал |
+| DELETE | `/monitors/{id}` | Удалить монитор |
+| POST | `/monitors/{id}/check` | Выполнить и сохранить проверку |
+| GET | `/monitors/{id}/checks` | Получить историю |
+| GET | `/health` | Проверить соединение с PostgreSQL |
+
+Планировщик, Redis и авторизация ещё не реализованы. Защита checker от SSRF пока отсутствует; приложение предназначено для локальной разработки.
 
 ## Запуск
 
@@ -20,6 +31,8 @@ Go backend для мониторинга сайтов, в разработке.
 export DATABASE_URL='postgres://USER:PASSWORD@localhost:5432/pulse?sslmode=disable'
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/000001_create_monitors.up.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/000002_create_check_results.up.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/000003_check_results_cascade.up.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/000004_check_result_details.up.sql
 go run .
 ```
 
@@ -50,7 +63,7 @@ go test -race ./...
 go vet ./...
 ```
 
-Без `DATABASE_URL` тесты PostgreSQL пропускаются. Для полного прогона укажите отдельную тестовую базу с обеими миграциями:
+Без `DATABASE_URL` тесты PostgreSQL пропускаются. Для полного прогона укажите отдельную тестовую базу с всеми четырьмя миграциями:
 
 ```sh
 DATABASE_URL='postgres://USER:PASSWORD@localhost:5432/pulse_test?sslmode=disable' go test -race -v ./...
@@ -67,3 +80,7 @@ DATABASE_URL='postgres://USER:PASSWORD@localhost:5432/pulse_test?sslmode=disable
 - `*_test.go`: тесты. Пример транзакции находится только в `transaction_example_test.go` и не используется рабочим API.
 
 Проект выделен из `go-learning` без изменения исходных папок. Исходная копия не имела Git-истории; репозиторий начинает историю с текущего состояния приложения.
+
+## Ограничения текущей версии
+
+Checker измеряет время до получения заголовков и закрывает тело без чтения; повторное использование соединения не гарантируется. Миграция №4 допускает отсутствие HTTP-статуса при сетевой ошибке; её откат остановится, если такие записи существуют. Полный ручной сценарий проверки и истории API пока не подтверждён; автоматические тесты покрывают отдельные компоненты и существующие интеграционные сценарии.

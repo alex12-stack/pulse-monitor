@@ -139,3 +139,28 @@ func (r *PostgresMonitorRepository) SaveCheck(ctx context.Context, result CheckR
 	return record, nil
 }
 
+func (r *PostgresMonitorRepository) ListChecks(ctx context.Context, monitorID int64) ([]CheckRecord, error) {
+	rows, err := r.pool.Query(ctx, `
+        SELECT id, url, interval_seconds
+        FROM monitors
+        ORDER BY id
+    `)
+	if err != nil {
+		return nil, fmt.Errorf("query checks: %w", err)
+	}
+	defer rows.Close()
+
+	checks := make([]CheckRecord, 0)
+	for rows.Next() {
+		var check CheckRecord
+		if err := rows.Scan(&check.ID, &check.MonitorID, &check.StatusCode, &check.DurationMS, &check.Error, &check.CheckedAt); err != nil {
+			return nil, fmt.Errorf("scan monitor: %w", err)
+		}
+		checks = append(checks, check)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate checks: %w", err)
+	}
+	return checks, nil
+
+}

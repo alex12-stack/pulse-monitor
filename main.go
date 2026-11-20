@@ -38,6 +38,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /monitors", monitorHandler.List)
+	mux.HandleFunc("GET /monitors/{id}/checks", monitorHandler.ListChecks)
 	mux.HandleFunc("POST /monitors", monitorHandler.Create)
 	mux.HandleFunc("POST /monitors/{id}/check", monitorHandler.Check)
 	mux.HandleFunc("PATCH /monitors/{id}", monitorHandler.UpdateInterval)

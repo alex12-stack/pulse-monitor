@@ -270,3 +270,127 @@ func TestMonitorHTTPHandlerDelete_InvalidID(t *testing.T) {
 	}
 }
 
+func TestMonitorHTTPHandlerListChecks_OK(t *testing.T) {
+	status := http.StatusOK
+
+	fake := &FakeMonitorCreator{
+		checks: []CheckRecord{
+			{
+				ID:         7,
+				MonitorID:  42,
+				StatusCode: &status,
+				DurationMS: 25,
+			},
+		},
+	}
+
+	service := NewMonitorService(fake, nil)
+	handler := NewMonitorHTTPHandler(service)
+
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/monitors/42/checks",
+		nil,
+	)
+	req.SetPathValue("id", "42")
+	rec := httptest.NewRecorder()
+
+	handler.ListChecks(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf(
+			"expected HTTP 200, got %d: %s",
+			rec.Code,
+			rec.Body.String(),
+		)
+	}
+
+	if got := rec.Header().Get("Content-Type"); got != "application/json" {
+		t.Errorf("expected Content-Type application/json, got %q", got)
+	}
+
+	var checks []CheckRecord
+	if err := json.Unmarshal(rec.Body.Bytes(), &checks); err != nil {
+		t.Fatalf("decode check history: %v", err)
+	}
+
+	if len(checks) != 1 {
+		t.Fatalf("expected 1 check, got %d", len(checks))
+	}
+
+	check := checks[0]
+
+	if check.ID != 7 {
+		t.Errorf("expected check ID 7, got %d", check.ID)
+	}
+
+	if check.MonitorID != 42 {
+		t.Errorf("expected monitor ID 42, got %d", check.MonitorID)
+	}
+
+	if check.StatusCode == nil {
+		t.Fatal("expected HTTP status, got nil")
+	}
+
+	if *check.StatusCode != http.StatusOK {
+		t.Errorf("expected status 200, got %d", *check.StatusCode)
+	}
+
+	if check.DurationMS != 25 {
+		t.Errorf("expected duration 25 ms, got %d", check.DurationMS)
+	}
+}
+
+func TestMonitorHTTPHandlerListChecks_Empty(t *testing.T) {
+	fake := &FakeMonitorCreator{}
+	service := NewMonitorService(fake, nil)
+	handler := NewMonitorHTTPHandler(service)
+
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/monitors/42/checks",
+		nil,
+	)
+	req.SetPathValue("id", "42")
+	rec := httptest.NewRecorder()
+
+	handler.ListChecks(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf(
+			"expected HTTP 200, got %d: %s",
+			rec.Code,
+			rec.Body.String(),
+		)
+	}
+
+	if got := strings.TrimSpace(rec.Body.String()); got != "[]" {
+		t.Errorf("expected empty JSON array, got %q", got)
+	}
+}
+
+func TestMonitorHTTPHandlerListChecks_NotFound(t *testing.T) {
+	fake := &FakeMonitorCreator{
+		notFound: true,
+	}
+	service := NewMonitorService(fake, nil)
+	handler := NewMonitorHTTPHandler(service)
+
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/monitors/42/checks",
+		nil,
+	)
+	req.SetPathValue("id", "42")
+	rec := httptest.NewRecorder()
+
+	handler.ListChecks(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Errorf(
+			"expected HTTP 404, got %d: %s",
+			rec.Code,
+			rec.Body.String(),
+		)
+	}
+}

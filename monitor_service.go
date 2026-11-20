@@ -22,6 +22,7 @@ type MonitorRepository interface {
 	Delete(ctx context.Context, id int64) (bool, error)
 	GetByID(ctx context.Context, id int64) (MonitorRecord, error)
 	SaveCheck(ctx context.Context, result CheckRecord) (CheckRecord, error)
+	ListChecks(ctx context.Context, monitorID int64) ([]CheckRecord, error)
 }
 
 type MonitorService struct {
@@ -174,3 +175,19 @@ func (s *MonitorService) Check(
 	return saved, nil
 }
 
+func (s *MonitorService) ListChecks(ctx context.Context, monitorID int64) ([]CheckRecord, error) {
+	if monitorID <= 0 {
+		return nil, ErrInvalidMonitor
+	}
+	_, err := s.repo.GetByID(ctx, monitorID)
+	if err != nil {
+		return nil, fmt.Errorf("repo get by id %w", err)
+	}
+
+	records, err := s.repo.ListChecks(ctx, monitorID)
+	if err != nil {
+		return nil, fmt.Errorf("repo list checks %w", err)
+	}
+	return records, nil
+
+}

@@ -102,3 +102,13 @@ func (f *FakeMonitorCreator) SaveCheck(
 	return result, nil
 }
 
+func (f *FakeMonitorCreator) ListChecks(
+	ctx context.Context,
+	monitorID int64,
+) ([]CheckRecord, error) {
+	if f.checks == nil {
+		return []CheckRecord{}, nil
+	}
+
+	return f.checks, nil
+}
