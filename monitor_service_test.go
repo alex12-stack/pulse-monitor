@@ -7,8 +7,11 @@ import (
 )
 
 type FakeMonitorCreator struct {
-	calls   int
-	lastURL string
+	calls       int
+	lastURL     string
+	updateCalls int
+	deleteCalls int
+	notFound    bool
 }
 
 func (f *FakeMonitorCreator) Create(
@@ -26,6 +29,36 @@ func (f *FakeMonitorCreator) Create(
 	}, nil
 }
 
+func (f *FakeMonitorCreator) List(ctx context.Context) ([]MonitorRecord, error) {
+	return []MonitorRecord{}, nil
+}
+
+func (f *FakeMonitorCreator) UpdateInterval(
+	ctx context.Context,
+	id int64,
+	intervalSeconds int,
+) (MonitorRecord, error) {
+	f.updateCalls++
+
+	if f.notFound {
+		return MonitorRecord{}, ErrMonitorNotFound
+	}
+
+	return MonitorRecord{
+		ID:              id,
+		URL:             "https://example.com",
+		IntervalSeconds: intervalSeconds,
+	}, nil
+}
+
+func (f *FakeMonitorCreator) Delete(
+	ctx context.Context,
+	id int64,
+) (bool, error) {
+	f.deleteCalls++
+	return !f.notFound, nil
+}
+
 func TestMonitorServiceCreateValidation(t *testing.T) {
 	fake := &FakeMonitorCreator{}
 	service := NewMonitorService(fake)
@@ -40,3 +73,4 @@ func TestMonitorServiceCreateValidation(t *testing.T) {
 		)
 	}
 }
+

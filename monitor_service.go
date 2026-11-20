@@ -9,17 +9,22 @@ import (
 )
 
 var ErrInvalidMonitor = errors.New("invalid monitor configuration")
+var ErrMonitorNotFound = errors.New("monitor not found")
 
-type MonitorCreator interface {
+
+type MonitorRepository interface {
 	Create(ctx context.Context, url string, intervalSeconds int) (MonitorRecord, error)
+	List(ctx context.Context) ([]MonitorRecord, error)
+	UpdateInterval(ctx context.Context, id int64, intervalSeconds int) (MonitorRecord, error)
+	Delete(ctx context.Context, id int64) (bool, error)
 }
 
 type MonitorService struct {
-	creator MonitorCreator
+	repo    MonitorRepository
 }
 
-func NewMonitorService(creator MonitorCreator) *MonitorService {
-	return &MonitorService{creator: creator}
+func NewMonitorService(repo MonitorRepository) *MonitorService {
+	return &MonitorService{repo: repo}
 }
 
 func (s *MonitorService) Create(
@@ -61,7 +66,7 @@ func (s *MonitorService) Create(
 		)
 	}
 
-	monitor, err := s.creator.Create(ctx, cleanURL, intervalSeconds)
+	monitor, err := s.repo.Create(ctx, cleanURL, intervalSeconds)
 	if err != nil {
 		return MonitorRecord{}, fmt.Errorf(
 			"create monitor in repository: %w",
@@ -71,3 +76,53 @@ func (s *MonitorService) Create(
 
 	return monitor, nil
 }
+
+func (s *MonitorService) List(ctx context.Context) ([]MonitorRecord, error) {
+	monitors, err := s.repo.List(ctx)
+
+	if err != nil {
+		return nil, fmt.Errorf("list monitors: %w", err)
+	}
+	return monitors, nil
+}
+
+func (s *MonitorService) UpdateInterval(ctx context.Context, id int64, intervalSeconds int) (MonitorRecord, error) {
+	if id <= 0 {
+		return MonitorRecord{}, fmt.Errorf(
+			"%w: ID must be positive",
+			ErrInvalidMonitor,
+		)
+	}
+	if intervalSeconds < 10 || intervalSeconds > 3600 {
+		return MonitorRecord{}, fmt.Errorf(
+			"%w: interval seconds must be in 10..3600",
+			ErrInvalidMonitor,
+		)
+	}
+	monitor, err := s.repo.UpdateInterval(ctx, id, intervalSeconds)
+	if err != nil {
+		return MonitorRecord{}, fmt.Errorf(
+			"update monitor %d interval: %w",
+			id,
+			err,
+		)
+	}
+
+	return monitor, nil
+}
+
+func (s *MonitorService) Delete(ctx context.Context, id int64) (bool, error) {
+	if id <= 0 {
+		return false, fmt.Errorf(
+			"%w: ID must be greater than 0",
+			ErrInvalidMonitor,
+		)
+	}
+	deleted, err := s.repo.Delete(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("delete monitor %d: %w", id, err)
+	}
+	return deleted, nil
+
+}
+

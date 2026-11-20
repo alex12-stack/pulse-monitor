@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 )
 
 type MonitorHTTPHandler struct {
@@ -41,3 +42,85 @@ func (h *MonitorHTTPHandler) Create(w http.ResponseWriter, r *http.Request) {
 		slog.Error("write created monitor response", "error", err)
 	}
 }
+
+func (h *MonitorHTTPHandler) List(w http.ResponseWriter, r *http.Request) {
+	monitors, err := h.service.List(r.Context())
+
+	if err != nil {
+		slog.Error("list monitors", "error", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	err = json.NewEncoder(w).Encode(monitors)
+	if err != nil {
+		slog.Error("write monitors response", "error", err)
+	}
+
+}
+
+func (h *MonitorHTTPHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, "invalid monitor ID", http.StatusBadRequest)
+		return
+	}
+	deleted, err := h.service.Delete(r.Context(), int64(id))
+	if errors.Is(err, ErrInvalidMonitor) {
+		http.Error(w, "invalid monitor ID", http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		slog.Error("delete monitor", "monitor_id", id, "error", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if !deleted {
+		http.Error(w, "monitor not found", http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *MonitorHTTPHandler) UpdateInterval(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, "invalid monitor ID", http.StatusBadRequest)
+		return
+	}
+	var newMonitor UpdateMonitorIntervalRequest
+	err = json.NewDecoder(r.Body).Decode(&newMonitor)
+	if err != nil {
+		http.Error(w, "invalid JSON request body", http.StatusBadRequest)
+		return
+	}
+
+	monitor, err := h.service.UpdateInterval(
+		r.Context(),
+		int64(id),
+		newMonitor.IntervalSeconds,
+	)
+
+	if errors.Is(err, ErrInvalidMonitor) {
+		http.Error(w, "invalid monitor ID or interval", http.StatusBadRequest)
+		return
+	}
+
+	if errors.Is(err, ErrMonitorNotFound) {
+		http.Error(w, "monitor not found", http.StatusNotFound)
+		return
+	}
+
+	if err != nil {
+		slog.Error("update monitor interval", "monitor_id", id, "error", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+
+	if err := json.NewEncoder(w).Encode(monitor); err != nil {
+		slog.Error("write updated monitor response", "error", err)
+	}
+}
+

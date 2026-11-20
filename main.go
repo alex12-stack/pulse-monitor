@@ -36,7 +36,12 @@ func main() {
 	monitorHandler := NewMonitorHTTPHandler(service)
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /monitors", monitorHandler.List)
 	mux.HandleFunc("POST /monitors", monitorHandler.Create)
+	mux.HandleFunc("PATCH /monitors/{id}", monitorHandler.UpdateInterval)
+	mux.HandleFunc("DELETE /monitors/{id}", monitorHandler.Delete)
+	
+	
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()

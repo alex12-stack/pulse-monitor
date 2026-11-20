@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -77,6 +79,9 @@ func (r *PostgresMonitorRepository) UpdateInterval(
 		&monitor.URL,
 		&monitor.IntervalSeconds,
 	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MonitorRecord{}, ErrMonitorNotFound
+	}
 	if err != nil {
 		return MonitorRecord{}, fmt.Errorf("update monitor %d: %w", id, err)
 	}
@@ -90,3 +95,4 @@ func (r *PostgresMonitorRepository) Delete(ctx context.Context, id int64) (bool,
 	}
 	return tag.RowsAffected() > 0, nil
 }
+
