@@ -32,12 +32,14 @@ func main() {
 	defer pool.Close()
 
 	repo := NewPostgresMonitorRepository(pool)
-	service := NewMonitorService(repo)
+	checker := NewHTTPChecker(NewCheckerClient())
+	service := NewMonitorService(repo, checker)
 	monitorHandler := NewMonitorHTTPHandler(service)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /monitors", monitorHandler.List)
 	mux.HandleFunc("POST /monitors", monitorHandler.Create)
+	mux.HandleFunc("POST /monitors/{id}/check", monitorHandler.Check)
 	mux.HandleFunc("PATCH /monitors/{id}", monitorHandler.UpdateInterval)
 	mux.HandleFunc("DELETE /monitors/{id}", monitorHandler.Delete)
 	

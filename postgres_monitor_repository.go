@@ -96,3 +96,46 @@ func (r *PostgresMonitorRepository) Delete(ctx context.Context, id int64) (bool,
 	return tag.RowsAffected() > 0, nil
 }
 
+func (r *PostgresMonitorRepository) GetByID(ctx context.Context, id int64) (MonitorRecord, error) {
+	var monitor MonitorRecord
+	err := r.pool.QueryRow(ctx, `
+		SELECT id, url, interval_seconds
+		FROM monitors
+		WHERE id = $1
+	`, id).Scan(
+		&monitor.ID,
+		&monitor.URL,
+		&monitor.IntervalSeconds,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MonitorRecord{}, ErrMonitorNotFound
+	}
+	if err != nil {
+		return MonitorRecord{}, fmt.Errorf("get monitor: %w", err)
+	}
+
+	return monitor, nil
+}
+
+func (r *PostgresMonitorRepository) SaveCheck(ctx context.Context, result CheckRecord) (CheckRecord, error) {
+	var record CheckRecord
+	err := r.pool.QueryRow(ctx, `
+		INSERT INTO check_results (monitor_id, status_code, duration_ms, error)
+		VALUES ($1, $2, $3, $4)
+		RETURNING id, monitor_id, status_code, duration_ms, error, checked_at
+	`, result.MonitorID, result.StatusCode, result.DurationMS, result.Error).Scan(
+		&record.ID,
+		&record.MonitorID,
+		&record.StatusCode,
+		&record.DurationMS,
+		&record.Error,
+		&record.CheckedAt,
+	)
+
+	if err != nil {
+		return CheckRecord{}, fmt.Errorf("save check result: %w", err)
+	}
+
+	return record, nil
+}
+

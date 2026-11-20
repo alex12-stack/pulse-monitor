@@ -12,6 +12,9 @@ type FakeMonitorCreator struct {
 	updateCalls int
 	deleteCalls int
 	notFound    bool
+	savedCheck  CheckRecord
+	saveCalls   int
+	checks      []CheckRecord
 }
 
 func (f *FakeMonitorCreator) Create(
@@ -61,7 +64,7 @@ func (f *FakeMonitorCreator) Delete(
 
 func TestMonitorServiceCreateValidation(t *testing.T) {
 	fake := &FakeMonitorCreator{}
-	service := NewMonitorService(fake)
+	service := NewMonitorService(fake, nil)
 	_, err := service.Create(context.Background(), "hello", 60)
 	if !errors.Is(err, ErrInvalidMonitor) {
 		t.Fatalf("expected ErrInvalidMonitor for URL without scheme and hostname, got %v", err)
@@ -72,5 +75,30 @@ func TestMonitorServiceCreateValidation(t *testing.T) {
 			fake.calls,
 		)
 	}
+}
+
+func (f *FakeMonitorCreator) GetByID(
+	ctx context.Context,
+	id int64,
+) (MonitorRecord, error) {
+	if f.notFound {
+		return MonitorRecord{}, ErrMonitorNotFound
+	}
+
+	return MonitorRecord{
+		ID:              id,
+		URL:             "https://example.com",
+		IntervalSeconds: 60,
+	}, nil
+}
+
+func (f *FakeMonitorCreator) SaveCheck(
+	ctx context.Context,
+	result CheckRecord,
+) (CheckRecord, error) {
+	f.saveCalls++
+	result.ID = 1
+	f.savedCheck = result
+	return result, nil
 }
 

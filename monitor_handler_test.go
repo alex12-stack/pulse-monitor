@@ -10,7 +10,7 @@ import (
 
 func TestMonitorHTTPHandlerCreate(t *testing.T) {
 	fake := &FakeMonitorCreator{}
-	service := NewMonitorService(fake)
+	service := NewMonitorService(fake, nil)
 	handler := NewMonitorHTTPHandler(service)
 
 	req := httptest.NewRequest(
@@ -64,7 +64,7 @@ func TestMonitorHTTPHandlerCreate(t *testing.T) {
 
 func TestMonitorHTTPHandlerList_Empty(t *testing.T) {
 	fake := &FakeMonitorCreator{}
-	service := NewMonitorService(fake)
+	service := NewMonitorService(fake, nil)
 	handler := NewMonitorHTTPHandler(service)
 
 	req := httptest.NewRequest(http.MethodGet, "/monitors", nil)
@@ -91,7 +91,7 @@ func TestMonitorHTTPHandlerList_Empty(t *testing.T) {
 
 func TestMonitorHTTPHandlerUpdateInterval_OK(t *testing.T) {
 	fake := &FakeMonitorCreator{}
-	service := NewMonitorService(fake)
+	service := NewMonitorService(fake, nil)
 	handler := NewMonitorHTTPHandler(service)
 
 	req := httptest.NewRequest(
@@ -136,7 +136,7 @@ func TestMonitorHTTPHandlerUpdateInterval_OK(t *testing.T) {
 
 func TestMonitorHTTPHandlerUpdateInterval_NotFound(t *testing.T) {
 	fake := &FakeMonitorCreator{notFound: true}
-	service := NewMonitorService(fake)
+	service := NewMonitorService(fake, nil)
 	handler := NewMonitorHTTPHandler(service)
 
 	req := httptest.NewRequest(
@@ -164,7 +164,7 @@ func TestMonitorHTTPHandlerUpdateInterval_NotFound(t *testing.T) {
 
 func TestMonitorHTTPHandlerDelete_OK(t *testing.T) {
 	fake := &FakeMonitorCreator{}
-	service := NewMonitorService(fake)
+	service := NewMonitorService(fake, nil)
 	handler := NewMonitorHTTPHandler(service)
 
 	req := httptest.NewRequest(http.MethodDelete, "/monitors/42", nil)
@@ -192,7 +192,7 @@ func TestMonitorHTTPHandlerDelete_OK(t *testing.T) {
 
 func TestMonitorHTTPHandlerDelete_NotFound(t *testing.T) {
 	fake := &FakeMonitorCreator{notFound: true}
-	service := NewMonitorService(fake)
+	service := NewMonitorService(fake, nil)
 	handler := NewMonitorHTTPHandler(service)
 
 	req := httptest.NewRequest(http.MethodDelete, "/monitors/42", nil)
@@ -216,7 +216,7 @@ func TestMonitorHTTPHandlerDelete_NotFound(t *testing.T) {
 
 func TestMonitorHTTPHandlerUpdateInterval_InvalidInterval(t *testing.T) {
 	fake := &FakeMonitorCreator{}
-	service := NewMonitorService(fake)
+	service := NewMonitorService(fake, nil)
 	handler := NewMonitorHTTPHandler(service)
 
 	req := httptest.NewRequest(
@@ -244,7 +244,7 @@ func TestMonitorHTTPHandlerUpdateInterval_InvalidInterval(t *testing.T) {
 
 func TestMonitorHTTPHandlerDelete_InvalidID(t *testing.T) {
 	fake := &FakeMonitorCreator{}
-	service := NewMonitorService(fake)
+	service := NewMonitorService(fake, nil)
 	handler := NewMonitorHTTPHandler(service)
 
 	req := httptest.NewRequest(

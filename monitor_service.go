@@ -11,20 +11,26 @@ import (
 var ErrInvalidMonitor = errors.New("invalid monitor configuration")
 var ErrMonitorNotFound = errors.New("monitor not found")
 
+type MonitorChecker interface {
+	Check(ctx context.Context, targetURL string) (CheckResult, error)
+}
 
 type MonitorRepository interface {
 	Create(ctx context.Context, url string, intervalSeconds int) (MonitorRecord, error)
 	List(ctx context.Context) ([]MonitorRecord, error)
 	UpdateInterval(ctx context.Context, id int64, intervalSeconds int) (MonitorRecord, error)
 	Delete(ctx context.Context, id int64) (bool, error)
+	GetByID(ctx context.Context, id int64) (MonitorRecord, error)
+	SaveCheck(ctx context.Context, result CheckRecord) (CheckRecord, error)
 }
 
 type MonitorService struct {
 	repo    MonitorRepository
+	checker MonitorChecker
 }
 
-func NewMonitorService(repo MonitorRepository) *MonitorService {
-	return &MonitorService{repo: repo}
+func NewMonitorService(repo MonitorRepository, checker MonitorChecker) *MonitorService {
+	return &MonitorService{repo: repo, checker: checker}
 }
 
 func (s *MonitorService) Create(
@@ -124,5 +130,47 @@ func (s *MonitorService) Delete(ctx context.Context, id int64) (bool, error) {
 	}
 	return deleted, nil
 
+}
+
+func (s *MonitorService) Check(
+	ctx context.Context,
+	id int64,
+) (CheckRecord, error) {
+	if id <= 0 {
+		return CheckRecord{}, ErrInvalidMonitor
+	}
+
+	monitor, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return CheckRecord{}, fmt.Errorf("get monitor %d: %w", id, err)
+	}
+
+	result, checkErr := s.checker.Check(ctx, monitor.URL)
+
+	record := CheckRecord{
+		MonitorID:  monitor.ID,
+		DurationMS: result.Duration.Milliseconds(),
+	}
+
+	if checkErr != nil {
+		record.Error = checkErr.Error()
+	} else {
+		record.StatusCode = &result.StatusCode
+	}
+
+	if err := ctx.Err(); err != nil {
+		return CheckRecord{}, fmt.Errorf("check monitor %d: %w", id, err)
+	}
+
+	saved, err := s.repo.SaveCheck(ctx, record)
+	if err != nil {
+		return CheckRecord{}, fmt.Errorf(
+			"save check for monitor %d: %w",
+			id,
+			err,
+		)
+	}
+
+	return saved, nil
 }
 
