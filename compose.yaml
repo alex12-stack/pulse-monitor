@@ -1,0 +1,59 @@
+name: pulse-monitor
+x-app: &app
+  image: pulse-monitor:local
+  build: .
+  environment: &app-env
+    DATABASE_URL: postgres://pulse:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/pulse?sslmode=disable
+    REDIS_ADDR: redis:6379
+    ADDR: 0.0.0.0:8083
+    COOKIE_SECURE: "false"
+    SCHEDULER_ENABLED: "true"
+    WORKER_COUNT: "3"
+services:
+  postgres:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_USER: pulse
+      POSTGRES_DB: pulse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pulse -d pulse"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+  redis:
+    image: redis:7-bookworm
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+  migrate:
+    <<: *app
+    command: ["migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+  app:
+    <<: *app
+    ports:
+      - "127.0.0.1:${PULSE_PORT:-8083}:8083"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 15s
+volumes:
+  postgres-data:
+  redis-data:

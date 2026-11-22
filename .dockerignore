@@ -1,0 +1,11 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+*.log
+*.test
+coverage*
+pulse
+pulse-monitor
+.DS_Store
