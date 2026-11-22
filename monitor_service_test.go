@@ -64,7 +64,7 @@ func (f *FakeMonitorCreator) Delete(
 
 func TestMonitorServiceCreateValidation(t *testing.T) {
 	fake := &FakeMonitorCreator{}
-	service := NewMonitorService(fake, nil)
+	service := NewMonitorService(fake, nil, nil)
 	_, err := service.Create(context.Background(), "hello", 60)
 	if !errors.Is(err, ErrInvalidMonitor) {
 		t.Fatalf("expected ErrInvalidMonitor for URL without scheme and hostname, got %v", err)

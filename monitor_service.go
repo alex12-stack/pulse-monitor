@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
+	"time"
 )
 
 var ErrInvalidMonitor = errors.New("invalid monitor configuration")
@@ -28,10 +30,11 @@ type MonitorRepository interface {
 type MonitorService struct {
 	repo    MonitorRepository
 	checker MonitorChecker
+	cache   MonitorCache
 }
 
-func NewMonitorService(repo MonitorRepository, checker MonitorChecker) *MonitorService {
-	return &MonitorService{repo: repo, checker: checker}
+func NewMonitorService(repo MonitorRepository, checker MonitorChecker, cache MonitorCache) *MonitorService {
+	return &MonitorService{repo: repo, checker: checker, cache: cache}
 }
 
 func (s *MonitorService) Create(
@@ -65,6 +68,7 @@ func (s *MonitorService) Create(
 		)
 	}
 
+
 	if intervalSeconds < 10 || intervalSeconds > 3600 {
 		return MonitorRecord{}, fmt.Errorf(
 			"%w: interval must be between 10 and 3600 seconds, got %d",
@@ -81,14 +85,33 @@ func (s *MonitorService) Create(
 		)
 	}
 
+	s.invalidateMonitorList(ctx)
 	return monitor, nil
 }
 
 func (s *MonitorService) List(ctx context.Context) ([]MonitorRecord, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.cache != nil {
+		monitors, found, err := s.cache.GetList(ctx)
+		if err != nil {
+			slog.Warn("read monitor list cache", "error", err)
+		} else if found {
+			return monitors, nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	monitors, err := s.repo.List(ctx)
-
 	if err != nil {
 		return nil, fmt.Errorf("list monitors: %w", err)
+	}
+	if s.cache != nil {
+		if err := s.cache.SetList(ctx, monitors); err != nil {
+			slog.Warn("write monitor list cache", "error", err)
+		}
 	}
 	return monitors, nil
 }
@@ -115,6 +138,7 @@ func (s *MonitorService) UpdateInterval(ctx context.Context, id int64, intervalS
 		)
 	}
 
+	s.invalidateMonitorList(ctx)
 	return monitor, nil
 }
 
@@ -128,6 +152,9 @@ func (s *MonitorService) Delete(ctx context.Context, id int64) (bool, error) {
 	deleted, err := s.repo.Delete(ctx, id)
 	if err != nil {
 		return false, fmt.Errorf("delete monitor %d: %w", id, err)
+	}
+	if deleted {
+		s.invalidateMonitorList(ctx)
 	}
 	return deleted, nil
 
@@ -190,4 +217,17 @@ func (s *MonitorService) ListChecks(ctx context.Context, monitorID int64) ([]Che
 	}
 	return records, nil
 
+}
+
+// A committed mutation must still invalidate cache if the HTTP request was cancelled.
+// Cleanup has its own short deadline; a Redis error must not hide database success.
+func (s *MonitorService) invalidateMonitorList(ctx context.Context) {
+	if s.cache == nil {
+		return
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 200*time.Millisecond)
+	defer cancel()
+	if err := s.cache.InvalidateList(cleanupCtx); err != nil {
+		slog.Warn("invalidate monitor list cache", "error", err)
+	}
 }

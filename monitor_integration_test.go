@@ -14,7 +14,7 @@ func TestMonitorHTTPHandlerCreate_Postgres(t *testing.T) {
 	ctx, pool := integrationDB(t)
 
 	repo := NewPostgresMonitorRepository(pool)
-	service := NewMonitorService(repo, nil)
+	service := NewMonitorService(repo, nil, nil)
 	handler := NewMonitorHTTPHandler(service)
 
 	testURL := testMonitorURL(t)
@@ -86,7 +86,7 @@ func TestMonitorHTTPHandlerCreate_Postgres_InvalidInterval(t *testing.T) {
 	ctx, pool := integrationDB(t)
 
 	repo := NewPostgresMonitorRepository(pool)
-	service := NewMonitorService(repo, nil)
+	service := NewMonitorService(repo, nil, nil)
 	handler := NewMonitorHTTPHandler(service)
 
 	testURL := testMonitorURL(t)

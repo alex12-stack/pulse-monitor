@@ -30,7 +30,7 @@ func TestMonitorServiceCheck_OK(t *testing.T) {
 			Duration:   25 * time.Millisecond,
 		},
 	}
-	service := NewMonitorService(repo, checker)
+	service := NewMonitorService(repo, checker, nil)
 
 	saved, err := service.Check(context.Background(), 42)
 	if err != nil {
@@ -81,7 +81,7 @@ func TestMonitorServiceCheck_NetworkError(t *testing.T) {
 		},
 		err: networkErr,
 	}
-	service := NewMonitorService(repo, checker)
+	service := NewMonitorService(repo, checker, nil)
 
 	saved, err := service.Check(context.Background(), 42)
 	if err != nil {
@@ -128,7 +128,7 @@ func TestMonitorServiceCheck_NotFound(t *testing.T) {
 		notFound: true,
 	}
 	checker := &FakeMonitorChecker{}
-	service := NewMonitorService(repo, checker)
+	service := NewMonitorService(repo, checker, nil)
 
 	_, err := service.Check(context.Background(), 42)
 

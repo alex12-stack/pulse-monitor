@@ -33,7 +33,14 @@ func main() {
 
 	repo := NewPostgresMonitorRepository(pool)
 	checker := NewHTTPChecker(NewCheckerClient())
-	service := NewMonitorService(repo, checker)
+	redisAddr := os.Getenv("REDIS_ADDR")
+ if redisAddr == "" { redisAddr = "localhost:6379" }
+ redisCtx, redisCancel := context.WithTimeout(context.Background(), time.Second)
+ redisClient, redisErr := openRedis(redisCtx, redisAddr)
+ redisCancel()
+ var cache MonitorCache
+ if redisErr != nil { slog.Warn("Redis unavailable, starting without cache", "error", redisErr) } else { defer redisClient.Close(); cache = NewRedisMonitorCache(redisClient, 30*time.Second) }
+ service := NewMonitorService(repo, checker, cache)
 	monitorHandler := NewMonitorHTTPHandler(service)
 
 	mux := http.NewServeMux()
