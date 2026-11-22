@@ -24,7 +24,7 @@ func NewRedisMonitorCache(client *redis.Client, ttl time.Duration) *RedisMonitor
 func (c *RedisMonitorCache) GetList(ctx context.Context) ([]MonitorRecord, bool, error) {
 	cacheCtx, cancel := context.WithTimeout(ctx, monitorCacheTimeout)
 	defer cancel()
-	value, err := c.client.Get(cacheCtx, monitorListCacheKey).Result()
+	value, err := c.client.Get(cacheCtx, monitorListKey(ctx)).Result()
 	if errors.Is(err, redis.Nil) {
 		return nil, false, nil
 	}
@@ -51,7 +51,7 @@ func (c *RedisMonitorCache) SetList(ctx context.Context, monitors []MonitorRecor
 	}
 	cacheCtx, cancel := context.WithTimeout(ctx, monitorCacheTimeout)
 	defer cancel()
-	if err := c.client.Set(cacheCtx, monitorListCacheKey, value, c.ttl).Err(); err != nil {
+	if err := c.client.Set(cacheCtx, monitorListKey(ctx), value, c.ttl).Err(); err != nil {
 		return fmt.Errorf("set monitor list cache: %w", err)
 	}
 	return nil
@@ -59,9 +59,15 @@ func (c *RedisMonitorCache) SetList(ctx context.Context, monitors []MonitorRecor
 func (c *RedisMonitorCache) InvalidateList(ctx context.Context) error {
 	cacheCtx, cancel := context.WithTimeout(ctx, monitorCacheTimeout)
 	defer cancel()
-	if err := c.client.Del(cacheCtx, monitorListCacheKey).Err(); err != nil {
+	if err := c.client.Del(cacheCtx, monitorListKey(ctx)).Err(); err != nil {
 		return fmt.Errorf("invalidate monitor list cache: %w", err)
 	}
 	return nil
 }
 
+func monitorListKey(ctx context.Context) string {
+	if id := ownerID(ctx); id > 0 {
+		return fmt.Sprintf("pulse:user:%d:monitors:list:v1", id)
+	}
+	return monitorListCacheKey
+}

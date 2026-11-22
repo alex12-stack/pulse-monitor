@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -12,84 +13,99 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	slog.SetDefault(logger)
-
+	if err := run(); err != nil {
+		slog.Error("application failed", "error", err)
+		os.Exit(1)
+	}
+}
+func run() error {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	cfg := LoadConfig()
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
-		slog.Error("DATABASE_URL is not set")
-		return
+		return errors.New("DATABASE_URL required")
 	}
-
-	dbCtx, dbCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	pool, err := openDB(dbCtx, databaseURL)
-	dbCancel()
-	if err != nil {
-		slog.Error("connect to PostgreSQL", "error", err)
-		return
-	}
-	defer pool.Close()
-
-	repo := NewPostgresMonitorRepository(pool)
-	checker := NewHTTPChecker(NewCheckerClient())
-	redisAddr := os.Getenv("REDIS_ADDR")
- if redisAddr == "" { redisAddr = "localhost:6379" }
- redisCtx, redisCancel := context.WithTimeout(context.Background(), time.Second)
- redisClient, redisErr := openRedis(redisCtx, redisAddr)
- redisCancel()
- var cache MonitorCache
- if redisErr != nil { slog.Warn("Redis unavailable, starting without cache", "error", redisErr) } else { defer redisClient.Close(); cache = NewRedisMonitorCache(redisClient, 30*time.Second) }
- service := NewMonitorService(repo, checker, cache)
-	monitorHandler := NewMonitorHTTPHandler(service)
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /monitors", monitorHandler.List)
-	mux.HandleFunc("GET /monitors/{id}/checks", monitorHandler.ListChecks)
-	mux.HandleFunc("POST /monitors", monitorHandler.Create)
-	mux.HandleFunc("POST /monitors/{id}/check", monitorHandler.Check)
-	mux.HandleFunc("PATCH /monitors/{id}", monitorHandler.UpdateInterval)
-	mux.HandleFunc("DELETE /monitors/{id}", monitorHandler.Delete)
-	
-	
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if err := pool.Ping(ctx); err != nil {
-			slog.Error("health check: PostgreSQL unavailable", "error", err)
-			writeJSONError(w, http.StatusServiceUnavailable, "database_unavailable", "Database unavailable")
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status":"ok"}`))
-	})
-
-	handler := requestIDMiddleware(loggingMiddleware(recoveryMiddleware(mux)))
-	server := &http.Server{Addr: cfg.Addr, Handler: handler}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-
-	serverErrors := make(chan error, 1)
-	slog.Info("starting HTTP server", "addr", cfg.Addr)
-	go func() {
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			serverErrors <- err
+	dbCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	pool, err := openDB(dbCtx, databaseURL)
+	cancel()
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if len(os.Args) > 1 {
+		if os.Args[1] != "migrate" {
+			return errors.New("usage: pulse [migrate]")
 		}
-	}()
-
+		migrationCtx, done := context.WithTimeout(ctx, 2*time.Minute)
+		defer done()
+		return Migrate(migrationCtx, pool)
+	}
+	var migrated bool
+	if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='migrations/000005_users_and_scheduling.up.sql')").Scan(&migrated); err != nil || !migrated {
+		return errors.New("database migrations required: run pulse migrate")
+	}
+	redisAddr := os.Getenv("REDIS_ADDR")
+	if redisAddr == "" {
+		redisAddr = "localhost:6379"
+	}
+	redisCtx, redisCancel := context.WithTimeout(ctx, 3*time.Second)
+	redisClient, err := openRedis(redisCtx, redisAddr)
+	redisCancel()
+	if err != nil {
+		return fmt.Errorf("Redis required for sessions: %w", err)
+	}
+	defer redisClient.Close()
+	repo := NewPostgresMonitorRepository(pool)
+	checker := NewHTTPChecker(NewCheckerClient())
+	cache := NewRedisMonitorCache(redisClient, 30*time.Second)
+	service := NewMonitorService(repo, checker, cache)
+	auth := NewAuthHandler(pool, redisClient, cfg.CookieSecure)
+	mux := NewRouter(service, auth)
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		healthCtx, cancel := context.WithTimeout(r.Context(), time.Second)
+		defer cancel()
+		if err := pool.Ping(healthCtx); err != nil {
+			http.Error(w, "database unavailable", 503)
+			return
+		}
+		if err := redisClient.Ping(healthCtx).Err(); err != nil {
+			http.Error(w, "session storage unavailable", 503)
+			return
+		}
+		respondJSON(w, 200, map[string]string{"status": "ok"})
+	})
+	server := &http.Server{Addr: cfg.Addr, Handler: requestIDMiddleware(loggingMiddleware(recoveryMiddleware(mux))), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
+	serverErrors := make(chan error, 1)
+	go func() { slog.Info("HTTP server starting", "addr", cfg.Addr); serverErrors <- server.ListenAndServe() }()
+	var serveErr error
 	select {
 	case <-ctx.Done():
-		slog.Info("shutdown signal received")
-	case err := <-serverErrors:
-		slog.Error("HTTP server stopped unexpectedly", "error", err)
+	case serveErr = <-serverErrors:
 	}
-
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
-		slog.Error("HTTP server shutdown failed", "error", err)
-	} else {
-		slog.Info("HTTP server stopped")
+		_ = server.Close()
+		slog.Warn("forced HTTP shutdown", "error", err)
 	}
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		return serveErr
+	}
+	return nil
+}
+func NewRouter(service *MonitorService, auth *AuthHandler) *http.ServeMux {
+	mux := http.NewServeMux()
+	handler := NewMonitorHTTPHandler(service)
+	mux.HandleFunc("POST /auth/register", auth.Register)
+	mux.HandleFunc("POST /auth/login", auth.Login)
+	mux.Handle("GET /auth/me", auth.Require(http.HandlerFunc(auth.Me)))
+	mux.Handle("POST /auth/logout", auth.Require(http.HandlerFunc(auth.Logout)))
+	for pattern, fn := range map[string]http.HandlerFunc{
+		"GET /monitors": handler.List, "POST /monitors": handler.Create, "PATCH /monitors/{id}": handler.UpdateInterval, "DELETE /monitors/{id}": handler.Delete, "POST /monitors/{id}/check": handler.Check, "GET /monitors/{id}/checks": handler.ListChecks,
+	} {
+		mux.Handle(pattern, auth.Require(fn))
+	}
+	return mux
 }

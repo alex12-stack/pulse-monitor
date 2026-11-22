@@ -19,7 +19,7 @@ func NewMonitorHTTPHandler(service *MonitorService) *MonitorHTTPHandler {
 func (h *MonitorHTTPHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var req CreateMonitorRequest
 
-	err := json.NewDecoder(r.Body).Decode(&req)
+	err := decodeJSON(w, r, &req)
 	if err != nil {
 		http.Error(w, "invalid JSON request body", http.StatusBadRequest)
 		return
@@ -89,7 +89,7 @@ func (h *MonitorHTTPHandler) UpdateInterval(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var newMonitor UpdateMonitorIntervalRequest
-	err = json.NewDecoder(r.Body).Decode(&newMonitor)
+	err = decodeJSON(w, r, &newMonitor)
 	if err != nil {
 		http.Error(w, "invalid JSON request body", http.StatusBadRequest)
 		return

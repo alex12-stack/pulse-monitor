@@ -1,16 +1,29 @@
 package main
 
-import "os"
+import (
+	"os"
+	"strconv"
+)
 
 type Config struct {
-	Addr string
+	Addr             string
+	CookieSecure     bool
+	SchedulerEnabled bool
+	WorkerCount      int
 }
 
 func LoadConfig() Config {
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8083"
+	addr := os.Getenv("ADDR")
+	if addr == "" {
+		port := os.Getenv("PORT")
+		if port == "" {
+			port = "8083"
+		}
+		addr = "localhost:" + port
 	}
-	addr := "localhost:" + port
-	return Config{Addr: addr}
+	workers, err := strconv.Atoi(os.Getenv("WORKER_COUNT"))
+	if err != nil || workers < 1 || workers > 32 {
+		workers = 3
+	}
+	return Config{Addr: addr, CookieSecure: os.Getenv("COOKIE_SECURE") != "false", SchedulerEnabled: os.Getenv("SCHEDULER_ENABLED") != "false", WorkerCount: workers}
 }

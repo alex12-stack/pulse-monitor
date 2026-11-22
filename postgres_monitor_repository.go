@@ -24,10 +24,10 @@ func (r *PostgresMonitorRepository) Create(
 ) (MonitorRecord, error) {
 	var monitor MonitorRecord
 	err := r.pool.QueryRow(ctx, `
-        INSERT INTO monitors (url, interval_seconds)
-        VALUES ($1, $2)
+        INSERT INTO monitors (url, interval_seconds, owner_id)
+        VALUES ($1, $2, NULLIF($3, 0))
         RETURNING id, url, interval_seconds
-    `, url, intervalSeconds).Scan(
+    `, url, intervalSeconds, ownerID(ctx)).Scan(
 		&monitor.ID,
 		&monitor.URL,
 		&monitor.IntervalSeconds,
@@ -42,8 +42,9 @@ func (r *PostgresMonitorRepository) List(ctx context.Context) ([]MonitorRecord, 
 	rows, err := r.pool.Query(ctx, `
         SELECT id, url, interval_seconds
         FROM monitors
+        WHERE owner_id IS NOT DISTINCT FROM NULLIF($1, 0)
         ORDER BY id
-    `)
+    `, ownerID(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("query monitors: %w", err)
 	}
@@ -72,9 +73,9 @@ func (r *PostgresMonitorRepository) UpdateInterval(
 	err := r.pool.QueryRow(ctx, `
         UPDATE monitors
         SET interval_seconds = $1
-        WHERE id = $2
+        WHERE id = $2 AND owner_id IS NOT DISTINCT FROM NULLIF($3, 0)
         RETURNING id, url, interval_seconds
-    `, intervalSeconds, id).Scan(
+    `, intervalSeconds, id, ownerID(ctx)).Scan(
 		&monitor.ID,
 		&monitor.URL,
 		&monitor.IntervalSeconds,
@@ -89,7 +90,7 @@ func (r *PostgresMonitorRepository) UpdateInterval(
 }
 
 func (r *PostgresMonitorRepository) Delete(ctx context.Context, id int64) (bool, error) {
-	tag, err := r.pool.Exec(ctx, "DELETE FROM monitors WHERE id = $1", id)
+	tag, err := r.pool.Exec(ctx, "DELETE FROM monitors WHERE id = $1 AND owner_id IS NOT DISTINCT FROM NULLIF($2, 0)", id, ownerID(ctx))
 	if err != nil {
 		return false, fmt.Errorf("delete monitor %d: %w", id, err)
 	}
@@ -101,8 +102,8 @@ func (r *PostgresMonitorRepository) GetByID(ctx context.Context, id int64) (Moni
 	err := r.pool.QueryRow(ctx, `
 		SELECT id, url, interval_seconds
 		FROM monitors
-		WHERE id = $1
-	`, id).Scan(
+		WHERE id = $1 AND owner_id IS NOT DISTINCT FROM NULLIF($2, 0)
+	`, id, ownerID(ctx)).Scan(
 		&monitor.ID,
 		&monitor.URL,
 		&monitor.IntervalSeconds,
@@ -121,9 +122,10 @@ func (r *PostgresMonitorRepository) SaveCheck(ctx context.Context, result CheckR
 	var record CheckRecord
 	err := r.pool.QueryRow(ctx, `
 		INSERT INTO check_results (monitor_id, status_code, duration_ms, error)
-		VALUES ($1, $2, $3, $4)
+		SELECT $1, $2, $3, $4 FROM monitors
+        WHERE id=$1 AND owner_id IS NOT DISTINCT FROM NULLIF($5, 0)
 		RETURNING id, monitor_id, status_code, duration_ms, error, checked_at
-	`, result.MonitorID, result.StatusCode, result.DurationMS, result.Error).Scan(
+	`, result.MonitorID, result.StatusCode, result.DurationMS, result.Error, ownerID(ctx)).Scan(
 		&record.ID,
 		&record.MonitorID,
 		&record.StatusCode,
@@ -140,27 +142,23 @@ func (r *PostgresMonitorRepository) SaveCheck(ctx context.Context, result CheckR
 }
 
 func (r *PostgresMonitorRepository) ListChecks(ctx context.Context, monitorID int64) ([]CheckRecord, error) {
-	rows, err := r.pool.Query(ctx, `
-        SELECT id, url, interval_seconds
-        FROM monitors
-        ORDER BY id
-    `)
+	rows, err := r.pool.Query(ctx, `SELECT id,monitor_id,status_code,duration_ms,error,checked_at
+ FROM check_results WHERE monitor_id=$1 AND EXISTS (SELECT 1 FROM monitors m WHERE m.id=$1 AND m.owner_id IS NOT DISTINCT FROM NULLIF($2,0))
+ ORDER BY checked_at DESC,id DESC LIMIT 100`, monitorID, ownerID(ctx))
 	if err != nil {
-		return nil, fmt.Errorf("query checks: %w", err)
+		return nil, fmt.Errorf("query history: %w", err)
 	}
 	defer rows.Close()
-
 	checks := make([]CheckRecord, 0)
 	for rows.Next() {
-		var check CheckRecord
-		if err := rows.Scan(&check.ID, &check.MonitorID, &check.StatusCode, &check.DurationMS, &check.Error, &check.CheckedAt); err != nil {
-			return nil, fmt.Errorf("scan monitor: %w", err)
+		var c CheckRecord
+		if err := rows.Scan(&c.ID, &c.MonitorID, &c.StatusCode, &c.DurationMS, &c.Error, &c.CheckedAt); err != nil {
+			return nil, fmt.Errorf("scan history: %w", err)
 		}
-		checks = append(checks, check)
+		checks = append(checks, c)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate checks: %w", err)
+		return nil, fmt.Errorf("iterate history: %w", err)
 	}
 	return checks, nil
-
 }
