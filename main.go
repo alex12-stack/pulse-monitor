@@ -63,6 +63,8 @@ func run() error {
 	service := NewMonitorService(repo, checker, cache)
 	auth := NewAuthHandler(pool, redisClient, cfg.CookieSecure)
 	mux := NewRouter(service, auth)
+	scheduler := NewScheduler(pool, service, cfg.WorkerCount)
+	mux.Handle("GET /metrics", auth.Require(http.HandlerFunc(scheduler.Metrics)))
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		healthCtx, cancel := context.WithTimeout(r.Context(), time.Second)
 		defer cancel()
@@ -77,6 +79,15 @@ func run() error {
 		respondJSON(w, 200, map[string]string{"status": "ok"})
 	})
 	server := &http.Server{Addr: cfg.Addr, Handler: requestIDMiddleware(loggingMiddleware(recoveryMiddleware(mux))), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 * 1024}
+	workerCtx, cancelWorkers := context.WithCancel(ctx)
+	defer cancelWorkers()
+	workersDone := make(chan struct{})
+	go func() {
+		defer close(workersDone)
+		if cfg.SchedulerEnabled {
+			scheduler.Run(workerCtx)
+		}
+	}()
 	serverErrors := make(chan error, 1)
 	go func() { slog.Info("HTTP server starting", "addr", cfg.Addr); serverErrors <- server.ListenAndServe() }()
 	var serveErr error
@@ -84,12 +95,14 @@ func run() error {
 	case <-ctx.Done():
 	case serveErr = <-serverErrors:
 	}
+	cancelWorkers()
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		_ = server.Close()
 		slog.Warn("forced HTTP shutdown", "error", err)
 	}
+	<-workersDone
 	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 		return serveErr
 	}
