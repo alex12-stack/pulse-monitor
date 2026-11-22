@@ -68,6 +68,9 @@ func (s *MonitorService) Create(
 		)
 	}
 
+	if err := validateCheckerURL(parsedURL); err != nil {
+		return MonitorRecord{}, fmt.Errorf("%w: %v", ErrInvalidMonitor, err)
+	}
 
 	if intervalSeconds < 10 || intervalSeconds > 3600 {
 		return MonitorRecord{}, fmt.Errorf(

@@ -16,6 +16,8 @@ type HTTPChecker struct {
 	client *http.Client
 }
 
+// NewHTTPChecker accepts a trusted client for tests. Production callers must use
+// NewCheckerClient to enforce public-only destinations and redirect protection.
 func NewHTTPChecker(client *http.Client) *HTTPChecker {
 	return &HTTPChecker{client: client}
 }
@@ -33,6 +35,10 @@ func (c *HTTPChecker) Check(ctx context.Context, targetURL string) (CheckResult,
 		return CheckResult{
 			Duration: time.Since(start),
 		}, fmt.Errorf("create HTTP request: %w", err)
+	}
+
+	if err := validateCheckerURL(req.URL); err != nil {
+		return CheckResult{Duration: time.Since(start)}, fmt.Errorf("validate HTTP request: %w", err)
 	}
 
 	resp, err := c.client.Do(req)
