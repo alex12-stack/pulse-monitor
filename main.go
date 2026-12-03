@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	historyv1 "github.com/alex12-stack/pulse-monitor/gen/history/v1"
 	"log/slog"
 	"net/http"
 	"os"
@@ -62,7 +63,14 @@ func run() error {
 	cache := NewRedisMonitorCache(redisClient, 30*time.Second)
 	service := NewMonitorService(repo, checker, cache)
 	auth := NewAuthHandler(pool, redisClient, cfg.CookieSecure)
-	mux := NewRouter(service, auth)
+	historyClient, closeHistory, err := newLocalHistoryClient(service)
+	if err != nil {
+		return fmt.Errorf("start local history gRPC: %w", err)
+	}
+	defer closeHistory()
+
+	mux := NewRouter(service, auth, historyClient)
+
 	scheduler := NewScheduler(pool, service, cfg.WorkerCount)
 	mux.Handle("GET /metrics", auth.Require(http.HandlerFunc(scheduler.Metrics)))
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -108,9 +116,10 @@ func run() error {
 	}
 	return nil
 }
-func NewRouter(service *MonitorService, auth *AuthHandler) *http.ServeMux {
+func NewRouter(service *MonitorService, auth *AuthHandler, historyClient historyv1.HistoryServiceClient) *http.ServeMux {
 	mux := http.NewServeMux()
 	handler := NewMonitorHTTPHandler(service)
+	handler.listChecks = historyViaGRPC(historyClient)
 	mux.HandleFunc("POST /auth/register", auth.Register)
 	mux.HandleFunc("POST /auth/login", auth.Login)
 	mux.Handle("GET /auth/me", auth.Require(http.HandlerFunc(auth.Me)))

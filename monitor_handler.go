@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -9,11 +10,15 @@ import (
 )
 
 type MonitorHTTPHandler struct {
-	service *MonitorService
+	service    *MonitorService
+	listChecks func(context.Context, int64) ([]CheckRecord, error)
 }
 
 func NewMonitorHTTPHandler(service *MonitorService) *MonitorHTTPHandler {
-	return &MonitorHTTPHandler{service: service}
+	return &MonitorHTTPHandler{
+		service:    service,
+		listChecks: service.ListChecks,
+	}
 }
 
 func (h *MonitorHTTPHandler) Create(w http.ResponseWriter, r *http.Request) {
@@ -167,7 +172,7 @@ func (h *MonitorHTTPHandler) ListChecks(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	result, err := h.service.ListChecks(r.Context(), id)
+	result, err := h.listChecks(r.Context(), id)
 
 	if errors.Is(err, ErrInvalidMonitor) {
 		http.Error(w, "invalid monitor ID", http.StatusBadRequest)
