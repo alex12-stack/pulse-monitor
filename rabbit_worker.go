@@ -12,6 +12,7 @@ import (
 )
 
 const checkRetryQueue = "checks.retry"
+const checkFailedQueue = "checks.failed"
 
 func runCheckWorker(ctx context.Context, rabbitURL string, service *MonitorService) error {
 	if rabbitURL == "" {
@@ -37,6 +38,9 @@ func runCheckWorker(ctx context.Context, rabbitURL string, service *MonitorServi
 	})
 	if err != nil {
 		return fmt.Errorf("declare %s: %w", checkRetryQueue, err)
+	}
+	if _, err := ch.QueueDeclare(checkFailedQueue, true, false, false, false, nil); err != nil {
+		return fmt.Errorf("declare %s: %w", checkFailedQueue, err)
 	}
 
 	if err := ch.Qos(1, 0, false); err != nil {
@@ -100,7 +104,18 @@ func processCheckDelivery(
 			return ctx.Err()
 		}
 		if job.Attempt >= 1 {
-			return fmt.Errorf("retry exhausted for check job %s: %w", job.JobID, err)
+			job.FailureReason = "retry_exhausted"
+			publishCtx, cancelPublish := context.WithTimeout(ctx, 3*time.Second)
+			defer cancelPublish()
+			if publishErr := publishCheckJobTo(publishCtx, conn, checkFailedQueue, job); publishErr != nil {
+				return fmt.Errorf("send check job %s to failed queue: %w", job.JobID, publishErr)
+			}
+			if ackErr := delivery.Ack(false); ackErr != nil {
+				return fmt.Errorf("ack failed check job %s: %w", job.JobID, ackErr)
+			}
+			slog.Warn("check job moved to failed queue",
+				"job_id", job.JobID, "attempt", job.Attempt, "error", err)
+			return nil
 		}
 
 		job.Attempt++

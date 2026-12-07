@@ -9,10 +9,11 @@ import (
 )
 
 type CheckJob struct {
-	JobID     string `json:"job_id"`
-	MonitorID int64  `json:"monitor_id"`
-	OwnerID   int64  `json:"owner_id"`
-	Attempt   int    `json:"attempt,omitempty"`
+	JobID         string `json:"job_id"`
+	MonitorID     int64  `json:"monitor_id"`
+	OwnerID       int64  `json:"owner_id"`
+	Attempt       int    `json:"attempt,omitempty"`
+	FailureReason string `json:"failure_reason,omitempty"`
 }
 
 type checkPublisher func(context.Context, CheckJob) error
