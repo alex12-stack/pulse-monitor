@@ -12,11 +12,16 @@ type CheckJob struct {
 	JobID     string `json:"job_id"`
 	MonitorID int64  `json:"monitor_id"`
 	OwnerID   int64  `json:"owner_id"`
+	Attempt   int    `json:"attempt,omitempty"`
 }
 
 type checkPublisher func(context.Context, CheckJob) error
 
 func publishCheckJob(ctx context.Context, conn *amqp.Connection, job CheckJob) error {
+	return publishCheckJobTo(ctx, conn, "checks", job)
+}
+
+func publishCheckJobTo(ctx context.Context, conn *amqp.Connection, queue string, job CheckJob) error {
 	body, err := json.Marshal(job)
 	if err != nil {
 		return fmt.Errorf("encode check job: %w", err)
@@ -35,10 +40,10 @@ func publishCheckJob(ctx context.Context, conn *amqp.Connection, job CheckJob) e
 
 	confirmation, err := ch.PublishWithDeferredConfirmWithContext(
 		ctx,
-		"",       // default exchange
-		"checks", // routing key
-		true,     // mandatory: вернуть сообщение, если очередь не найдена
-		false,    // immediate
+		"",    // default exchange
+		queue, // routing key
+		true,  // mandatory: вернуть сообщение, если очередь не найдена
+		false, // immediate
 		amqp.Publishing{
 			ContentType:  "application/json",
 			DeliveryMode: amqp.Persistent,

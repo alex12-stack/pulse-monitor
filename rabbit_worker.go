@@ -11,6 +11,8 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
+const checkRetryQueue = "checks.retry"
+
 func runCheckWorker(ctx context.Context, rabbitURL string, service *MonitorService) error {
 	if rabbitURL == "" {
 		return errors.New("RABBITMQ_URL required in worker mode")
@@ -27,6 +29,15 @@ func runCheckWorker(ctx context.Context, rabbitURL string, service *MonitorServi
 		return fmt.Errorf("open worker channel: %w", err)
 	}
 	defer ch.Close()
+
+	_, err = ch.QueueDeclare(checkRetryQueue, true, false, false, false, amqp.Table{
+		"x-message-ttl":             int32(15_000),
+		"x-dead-letter-exchange":    "",
+		"x-dead-letter-routing-key": "checks",
+	})
+	if err != nil {
+		return fmt.Errorf("declare %s: %w", checkRetryQueue, err)
+	}
 
 	if err := ch.Qos(1, 0, false); err != nil {
 		return fmt.Errorf("set worker prefetch: %w", err)
@@ -46,7 +57,7 @@ func runCheckWorker(ctx context.Context, rabbitURL string, service *MonitorServi
 			if !ok {
 				return errors.New("RabbitMQ closed worker deliveries")
 			}
-			if err := processCheckDelivery(ctx, service, delivery); err != nil {
+			if err := processCheckDelivery(ctx, conn, service, delivery); err != nil {
 				if ctx.Err() != nil {
 					return nil
 				}
@@ -58,12 +69,13 @@ func runCheckWorker(ctx context.Context, rabbitURL string, service *MonitorServi
 
 func processCheckDelivery(
 	ctx context.Context,
+	conn *amqp.Connection,
 	service *MonitorService,
 	delivery amqp.Delivery,
 ) error {
 	var job CheckJob
 	if err := json.Unmarshal(delivery.Body, &job); err != nil ||
-		job.JobID == "" || job.MonitorID <= 0 || job.OwnerID <= 0 {
+		job.JobID == "" || job.MonitorID <= 0 || job.OwnerID <= 0 || job.Attempt < 0 {
 		slog.Warn("reject invalid check job")
 		return delivery.Reject(false)
 	}
@@ -84,7 +96,24 @@ func processCheckDelivery(
 		return delivery.Reject(false)
 	}
 	if err != nil {
-		return fmt.Errorf("process check job %s: %w", job.JobID, err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if job.Attempt >= 1 {
+			return fmt.Errorf("retry exhausted for check job %s: %w", job.JobID, err)
+		}
+
+		job.Attempt++
+		publishCtx, cancelPublish := context.WithTimeout(ctx, 3*time.Second)
+		defer cancelPublish()
+		if err := publishCheckJobTo(publishCtx, conn, checkRetryQueue, job); err != nil {
+			return fmt.Errorf("schedule retry for %s: %w", job.JobID, err)
+		}
+		if err := delivery.Ack(false); err != nil {
+			return fmt.Errorf("ack original delivery for %s: %w", job.JobID, err)
+		}
+		slog.Info("check job scheduled for retry", "job_id", job.JobID, "attempt", job.Attempt)
+		return nil
 	}
 
 	if err := delivery.Ack(false); err != nil {
@@ -92,6 +121,6 @@ func processCheckDelivery(
 	}
 
 	slog.Info("check job completed", "job_id", job.JobID,
-		"monitor_id", job.MonitorID, "check_id", result.ID)
+		"attempt", job.Attempt, "monitor_id", job.MonitorID, "check_id", result.ID)
 	return nil
 }
