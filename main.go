@@ -4,13 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	historyv1 "github.com/alex12-stack/pulse-monitor/gen/history/v1"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
+	historyv1 "github.com/alex12-stack/pulse-monitor/gen/history/v1"
+	amqp "github.com/rabbitmq/amqp091-go"
 )
 
 func main() {
@@ -35,17 +37,28 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
+	workerMode := false
 	if len(os.Args) > 1 {
-		if os.Args[1] != "migrate" {
-			return errors.New("usage: pulse [migrate]")
+		switch os.Args[1] {
+		case "migrate":
+			migrationCtx, done := context.WithTimeout(ctx, 2*time.Minute)
+			defer done()
+			return Migrate(migrationCtx, pool)
+		case "worker":
+			workerMode = true
+		default:
+			return errors.New("usage: pulse [migrate|worker]")
 		}
-		migrationCtx, done := context.WithTimeout(ctx, 2*time.Minute)
-		defer done()
-		return Migrate(migrationCtx, pool)
 	}
 	var migrated bool
-	if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='migrations/000005_users_and_scheduling.up.sql')").Scan(&migrated); err != nil || !migrated {
+	if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='migrations/000006_check_job_id.up.sql')").Scan(&migrated); err != nil || !migrated {
 		return errors.New("database migrations required: run pulse migrate")
+	}
+	if workerMode {
+		repo := NewPostgresMonitorRepository(pool)
+		checker := NewHTTPChecker(NewCheckerClient())
+		service := NewMonitorService(repo, checker, nil)
+		return runCheckWorker(ctx, os.Getenv("RABBITMQ_URL"), service)
 	}
 	redisAddr := os.Getenv("REDIS_ADDR")
 	if redisAddr == "" {
@@ -69,7 +82,20 @@ func run() error {
 	}
 	defer closeHistory()
 
-	mux := NewRouter(service, auth, historyClient)
+	var publish checkPublisher
+	if rabbitURL := os.Getenv("RABBITMQ_URL"); rabbitURL != "" {
+		rabbitConn, err := amqp.Dial(rabbitURL)
+		if err != nil {
+			return fmt.Errorf("connect to RabbitMQ: %w", err)
+		}
+		defer rabbitConn.Close()
+
+		publish = func(ctx context.Context, job CheckJob) error {
+			return publishCheckJob(ctx, rabbitConn, job)
+		}
+	}
+
+	mux := NewRouter(service, auth, historyClient, publish)
 
 	scheduler := NewScheduler(pool, service, cfg.WorkerCount)
 	mux.Handle("GET /metrics", auth.Require(http.HandlerFunc(scheduler.Metrics)))
@@ -116,7 +142,7 @@ func run() error {
 	}
 	return nil
 }
-func NewRouter(service *MonitorService, auth *AuthHandler, historyClient historyv1.HistoryServiceClient) *http.ServeMux {
+func NewRouter(service *MonitorService, auth *AuthHandler, historyClient historyv1.HistoryServiceClient, publish checkPublisher) *http.ServeMux {
 	mux := http.NewServeMux()
 	handler := NewMonitorHTTPHandler(service)
 	handler.listChecks = historyViaGRPC(historyClient)
@@ -124,8 +150,14 @@ func NewRouter(service *MonitorService, auth *AuthHandler, historyClient history
 	mux.HandleFunc("POST /auth/login", auth.Login)
 	mux.Handle("GET /auth/me", auth.Require(http.HandlerFunc(auth.Me)))
 	mux.Handle("POST /auth/logout", auth.Require(http.HandlerFunc(auth.Logout)))
+
+	checkHandler := handler.Check
+	if publish != nil {
+		checkHandler = handler.EnqueueCheck(publish)
+	}
+
 	for pattern, fn := range map[string]http.HandlerFunc{
-		"GET /monitors": handler.List, "POST /monitors": handler.Create, "PATCH /monitors/{id}": handler.UpdateInterval, "DELETE /monitors/{id}": handler.Delete, "POST /monitors/{id}/check": handler.Check, "GET /monitors/{id}/checks": handler.ListChecks,
+		"GET /monitors": handler.List, "POST /monitors": handler.Create, "PATCH /monitors/{id}": handler.UpdateInterval, "DELETE /monitors/{id}": handler.Delete, "POST /monitors/{id}/check": checkHandler, "GET /monitors/{id}/checks": handler.ListChecks,
 	} {
 		mux.Handle(pattern, auth.Require(fn))
 	}

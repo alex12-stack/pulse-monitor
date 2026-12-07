@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -119,13 +120,13 @@ func (r *PostgresMonitorRepository) GetByID(ctx context.Context, id int64) (Moni
 }
 
 func (r *PostgresMonitorRepository) SaveCheck(ctx context.Context, result CheckRecord) (CheckRecord, error) {
-	var record CheckRecord
+	record := CheckRecord{JobID: result.JobID}
 	err := r.pool.QueryRow(ctx, `
-		INSERT INTO check_results (monitor_id, status_code, duration_ms, error)
-		SELECT $1, $2, $3, $4 FROM monitors
-        WHERE id=$1 AND owner_id IS NOT DISTINCT FROM NULLIF($5, 0)
+		INSERT INTO check_results (monitor_id, status_code, duration_ms, error, job_id)
+		SELECT $1, $2, $3, $4, NULLIF($6, '') FROM monitors
+		WHERE id=$1 AND owner_id IS NOT DISTINCT FROM NULLIF($5, 0)
 		RETURNING id, monitor_id, status_code, duration_ms, error, checked_at
-	`, result.MonitorID, result.StatusCode, result.DurationMS, result.Error, ownerID(ctx)).Scan(
+	`, result.MonitorID, result.StatusCode, result.DurationMS, result.Error, ownerID(ctx), result.JobID).Scan(
 		&record.ID,
 		&record.MonitorID,
 		&record.StatusCode,
@@ -134,6 +135,14 @@ func (r *PostgresMonitorRepository) SaveCheck(ctx context.Context, result CheckR
 		&record.CheckedAt,
 	)
 
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" &&
+		pgErr.ConstraintName == "check_results_job_id_unique" {
+		return CheckRecord{}, ErrCheckJobAlreadySaved
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return CheckRecord{}, ErrMonitorNotFound
+	}
 	if err != nil {
 		return CheckRecord{}, fmt.Errorf("save check result: %w", err)
 	}

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 )
 
 type MonitorHTTPHandler struct {
@@ -162,6 +163,51 @@ func (h *MonitorHTTPHandler) Check(
 
 	if err := json.NewEncoder(w).Encode(result); err != nil {
 		slog.Error("write check response", "error", err)
+	}
+}
+
+func (h *MonitorHTTPHandler) EnqueueCheck(publish checkPublisher) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			http.Error(w, "invalid monitor ID", http.StatusBadRequest)
+			return
+		}
+
+		ctx := r.Context()
+		if _, err := h.service.repo.GetByID(ctx, id); err != nil {
+			if errors.Is(err, ErrMonitorNotFound) {
+				http.Error(w, "monitor not found", http.StatusNotFound)
+				return
+			}
+			slog.Error("look up monitor", "monitor_id", id, "error", err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+
+		jobID, err := randomToken()
+		if err != nil {
+			http.Error(w, "could not create job ID", http.StatusInternalServerError)
+			return
+		}
+		job := CheckJob{
+			JobID:     jobID,
+			MonitorID: id,
+			OwnerID:   ownerID(ctx),
+		}
+
+		publishCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+
+		if err := publish(publishCtx, job); err != nil {
+			slog.Error("publish check job", "job_id", jobID, "error", err)
+			http.Error(w, "could not confirm check job", http.StatusServiceUnavailable)
+			return
+		}
+
+		respondJSON(w, http.StatusAccepted, struct {
+			JobID string `json:"job_id"`
+		}{JobID: jobID})
 	}
 }
 

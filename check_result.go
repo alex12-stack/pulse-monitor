@@ -9,4 +9,5 @@ type CheckRecord struct {
 	DurationMS int64     `json:"duration_ms"`
 	Error      string    `json:"error"`
 	CheckedAt  time.Time `json:"checked_at"`
+	JobID      string    `json:"-"`
 }

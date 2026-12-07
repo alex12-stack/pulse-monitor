@@ -12,6 +12,7 @@ import (
 
 var ErrInvalidMonitor = errors.New("invalid monitor configuration")
 var ErrMonitorNotFound = errors.New("monitor not found")
+var ErrCheckJobAlreadySaved = errors.New("check job already saved")
 
 type MonitorChecker interface {
 	Check(ctx context.Context, targetURL string) (CheckResult, error)
@@ -163,9 +164,14 @@ func (s *MonitorService) Delete(ctx context.Context, id int64) (bool, error) {
 
 }
 
-func (s *MonitorService) Check(
+func (s *MonitorService) Check(ctx context.Context, id int64) (CheckRecord, error) {
+	return s.check(ctx, id, "")
+}
+
+func (s *MonitorService) check(
 	ctx context.Context,
 	id int64,
+	jobID string,
 ) (CheckRecord, error) {
 	if id <= 0 {
 		return CheckRecord{}, ErrInvalidMonitor
@@ -181,6 +187,7 @@ func (s *MonitorService) Check(
 	record := CheckRecord{
 		MonitorID:  monitor.ID,
 		DurationMS: result.Duration.Milliseconds(),
+		JobID:      jobID,
 	}
 
 	if checkErr != nil {
