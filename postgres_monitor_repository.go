@@ -120,10 +120,29 @@ func (r *PostgresMonitorRepository) GetByID(ctx context.Context, id int64) (Moni
 }
 
 func (r *PostgresMonitorRepository) SaveCheck(ctx context.Context, result CheckRecord) (CheckRecord, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return CheckRecord{}, fmt.Errorf("begin check transaction: %w", err)
+	}
+	defer tx.Rollback(context.Background())
+
+	var state alertState
+	err = tx.QueryRow(ctx, `
+		SELECT alert_failures, alert_opened_at FROM monitors
+		WHERE id = $1 AND owner_id IS NOT DISTINCT FROM NULLIF($2, 0)
+		FOR UPDATE
+	`, result.MonitorID, ownerID(ctx)).Scan(&state.failures, &state.openedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return CheckRecord{}, ErrMonitorNotFound
+	}
+	if err != nil {
+		return CheckRecord{}, fmt.Errorf("lock monitor alert state: %w", err)
+	}
+
 	record := CheckRecord{JobID: result.JobID}
-	err := r.pool.QueryRow(ctx, `
-		INSERT INTO check_results (monitor_id, status_code, duration_ms, error, job_id)
-		SELECT $1, $2, $3, $4, NULLIF($6, '') FROM monitors
+	err = tx.QueryRow(ctx, `
+		INSERT INTO check_results (monitor_id, status_code, duration_ms, error, job_id, checked_at)
+		SELECT $1, $2, $3, $4, NULLIF($6, ''), clock_timestamp() FROM monitors
 		WHERE id=$1 AND owner_id IS NOT DISTINCT FROM NULLIF($5, 0)
 		RETURNING id, monitor_id, status_code, duration_ms, error, checked_at
 	`, result.MonitorID, result.StatusCode, result.DurationMS, result.Error, ownerID(ctx), result.JobID).Scan(
@@ -147,6 +166,31 @@ func (r *PostgresMonitorRepository) SaveCheck(ctx context.Context, result CheckR
 		return CheckRecord{}, fmt.Errorf("save check result: %w", err)
 	}
 
+	next, event := evaluateAlert(state, record.succeeded(), record.CheckedAt)
+	if next != state {
+		_, err := tx.Exec(ctx, `
+			UPDATE monitors SET alert_failures = $2, alert_opened_at = $3 WHERE id = $1
+		`, record.MonitorID, next.failures, next.openedAt)
+		if err != nil {
+			return CheckRecord{}, fmt.Errorf("update alert state: %w", err)
+		}
+	}
+	if event != "" {
+		openedAt := record.CheckedAt
+		if event == alertRecovered {
+			openedAt = *state.openedAt
+		}
+		notification := alertNotification{
+			CheckID: record.ID, MonitorID: record.MonitorID, Event: event,
+			OpenedAt: openedAt, CheckedAt: record.CheckedAt,
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO alert_outbox (check_id, payload) VALUES ($1, $2::jsonb)", record.ID, notification); err != nil {
+			return CheckRecord{}, fmt.Errorf("save alert notification: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return CheckRecord{}, fmt.Errorf("commit check result: %w", err)
+	}
 	return record, nil
 }
 

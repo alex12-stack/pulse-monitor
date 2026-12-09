@@ -24,12 +24,39 @@ func main() {
 func run() error {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	cfg := LoadConfig()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	mode := ""
+	if len(os.Args) > 1 {
+		mode = os.Args[1]
+	}
+	rabbitURL := os.Getenv("RABBITMQ_URL")
+	switch mode {
+	case "alert-worker":
+		token, chatID := os.Getenv("TELEGRAM_BOT_TOKEN"), os.Getenv("TELEGRAM_CHAT_ID")
+		if token == "" || chatID == "" {
+			return errors.New("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID required")
+		}
+		return runAlertWorker(ctx, rabbitURL, telegramSender{
+			client: &http.Client{
+				Timeout: 5 * time.Second,
+				CheckRedirect: func(*http.Request, []*http.Request) error {
+					return http.ErrUseLastResponse
+				},
+			},
+			url:    "https://api.telegram.org/bot" + token + "/sendMessage",
+			chatID: chatID,
+		})
+	case "", "migrate", "worker", "alert-publisher":
+	default:
+		return errors.New("usage: pulse [migrate|worker|alert-publisher|alert-worker]")
+	}
+
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		return errors.New("DATABASE_URL required")
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	dbCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	pool, err := openDB(dbCtx, databaseURL)
 	cancel()
@@ -37,28 +64,24 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
-	workerMode := false
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "migrate":
-			migrationCtx, done := context.WithTimeout(ctx, 2*time.Minute)
-			defer done()
-			return Migrate(migrationCtx, pool)
-		case "worker":
-			workerMode = true
-		default:
-			return errors.New("usage: pulse [migrate|worker]")
-		}
+
+	if mode == "migrate" {
+		migrationCtx, done := context.WithTimeout(ctx, 2*time.Minute)
+		defer done()
+		return Migrate(migrationCtx, pool)
 	}
 	var migrated bool
-	if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='migrations/000006_check_job_id.up.sql')").Scan(&migrated); err != nil || !migrated {
+	if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='migrations/000007_alerts.up.sql')").Scan(&migrated); err != nil || !migrated {
 		return errors.New("database migrations required: run pulse migrate")
 	}
-	if workerMode {
+	if mode == "alert-publisher" {
+		return runAlertPublisher(ctx, pool, rabbitURL)
+	}
+	if mode == "worker" {
 		repo := NewPostgresMonitorRepository(pool)
 		checker := NewHTTPChecker(NewCheckerClient())
 		service := NewMonitorService(repo, checker, nil)
-		return runCheckWorker(ctx, os.Getenv("RABBITMQ_URL"), service)
+		return runCheckWorker(ctx, rabbitURL, service)
 	}
 	redisAddr := os.Getenv("REDIS_ADDR")
 	if redisAddr == "" {
@@ -83,7 +106,7 @@ func run() error {
 	defer closeHistory()
 
 	var publish checkPublisher
-	if rabbitURL := os.Getenv("RABBITMQ_URL"); rabbitURL != "" {
+	if rabbitURL != "" {
 		rabbitConn, err := amqp.Dial(rabbitURL)
 		if err != nil {
 			return fmt.Errorf("connect to RabbitMQ: %w", err)

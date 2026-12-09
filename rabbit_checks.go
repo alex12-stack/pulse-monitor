@@ -28,6 +28,10 @@ func publishCheckJobTo(ctx context.Context, conn *amqp.Connection, queue string,
 		return fmt.Errorf("encode check job: %w", err)
 	}
 
+	return publishPersistentMessage(ctx, conn, queue, job.JobID, body)
+}
+
+func publishPersistentMessage(ctx context.Context, conn *amqp.Connection, queue, messageID string, body []byte) error {
 	ch, err := conn.Channel()
 	if err != nil {
 		return fmt.Errorf("open RabbitMQ channel: %w", err)
@@ -48,12 +52,12 @@ func publishCheckJobTo(ctx context.Context, conn *amqp.Connection, queue string,
 		amqp.Publishing{
 			ContentType:  "application/json",
 			DeliveryMode: amqp.Persistent,
-			MessageId:    job.JobID,
+			MessageId:    messageID,
 			Body:         body,
 		},
 	)
 	if err != nil {
-		return fmt.Errorf("publish check job: %w", err)
+		return fmt.Errorf("publish RabbitMQ message: %w", err)
 	}
 
 	acked, err := confirmation.WaitContext(ctx)
@@ -70,7 +74,7 @@ func publishCheckJobTo(ctx context.Context, conn *amqp.Connection, queue string,
 	}
 
 	if !acked {
-		return fmt.Errorf("RabbitMQ did not confirm the job")
+		return fmt.Errorf("RabbitMQ did not confirm the message")
 	}
 	return nil
 }
